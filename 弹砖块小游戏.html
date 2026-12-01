@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>弹砖块 · Breakout</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='10' y='15' width='35' height='18' rx='4' fill='%23f26d7d'/><rect x='55' y='15' width='35' height='18' rx='4' fill='%235fa8e8'/><circle cx='50' cy='55' r='10' fill='%23ffffff'/><rect x='28' y='80' width='44' height='10' rx='5' fill='%23e8edf5'/></svg>">
+<style>
+  :root {
+    --bg: #10141f;
+    --panel: #1a2030;
+    --text: #e8edf5;
+    --muted: #93a0b8;
+    --accent: #5fa8e8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    gap: 14px;
+  }
+  header { text-align: center; }
+  header h1 { font-size: 22px; letter-spacing: 2px; }
+  header p { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .hud {
+    display: flex;
+    gap: 28px;
+    font-size: 15px;
+    background: var(--panel);
+    padding: 10px 22px;
+    border-radius: 10px;
+  }
+  .hud b { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .stage { position: relative; width: min(92vw, 800px); }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: #0b0f18;
+    border-radius: 12px;
+    touch-action: none;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: rgba(11, 15, 24, 0.82);
+    border-radius: 12px;
+    text-align: center;
+    padding: 20px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay .title { font-size: 26px; font-weight: 700; }
+  .overlay .sub { color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .btn-row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  .diff-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .diff-label { color: var(--muted); font-size: 13px; margin-right: 2px; }
+  button.diff { background: #2a3247; min-height: 36px; padding: 6px 16px; font-size: 13px; }
+  button.diff.selected { background: var(--accent); }
+  button {
+    font: inherit;
+    color: var(--text);
+    background: var(--accent);
+    border: none;
+    border-radius: 8px;
+    padding: 10px 20px;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  button.ghost { background: #2a3247; }
+  button:hover { filter: brightness(1.1); }
+  footer { color: var(--muted); font-size: 12px; text-align: center; line-height: 1.8; }
+  kbd {
+    background: #2a3247;
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>弹砖块 BREAKOUT</h1>
+    <p>移动挡板反弹小球，击碎全部砖块即可过关</p>
+  </header>
+
+  <div class="hud">
+    <span>得分 <b id="score">0</b></span>
+    <span>关卡 <b id="level">1</b></span>
+    <span>生命 <b id="lives">3</b></span>
+  </div>
+
+  <div class="stage">
+    <canvas id="game" width="800" height="600" aria-label="弹砖块游戏画布"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="title" id="ovTitle">弹砖块</div>
+      <div class="sub" id="ovSub">移动鼠标 / 触摸，或按 <kbd>←</kbd> <kbd>→</kbd> 控制挡板<br>按 <kbd>空格</kbd> 发球</div>
+      <div class="diff-row">
+        <span class="diff-label">难度</span>
+        <button id="diffEasy" class="diff">简单</button>
+        <button id="diffNormal" class="diff selected">普通</button>
+        <button id="diffHard" class="diff">困难</button>
+      </div>
+      <div class="btn-row">
+        <button id="startBtn">开始游戏</button>
+        <button id="soundBtn" class="ghost">音效：开</button>
+      </div>
+    </div>
+  </div>
+
+  <footer>打掉上方彩色砖块得分，漏接小球失去一条生命；全部清空进入下一关，球速会加快。</footer>
+
+  <!-- Brython：在浏览器中运行 Python（通过 CDN 加载，需联网） -->
+  <script src="https://cdn.jsdelivr.net/npm/brython@3.15.0/brython.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/brython@3.15.0/brython_stdlib.js"></script>
+
+  <script type="text/python">
+from browser import document, window, timer
+import math
+import random
+
+# ===== 常量配置 =====
+canvas = document["game"]
+ctx = canvas.getContext("2d")
+W = canvas.width
+H = canvas.height
+
+PADDLE_W = 110
+PADDLE_H = 14
+PADDLE_Y = H - 36
+BALL_R = 8
+BRICK_ROWS = 6
+BRICK_COLS = 10
+BRICK_GAP = 8
+BRICK_TOP = 60
+BRICK_SIDE = 30
+BRICK_H = 26
+ROW_COLORS = ["#f26d7d", "#f7a85c", "#f5d76e", "#6ec6a3", "#5fa8e8", "#8f7ee8"]
+ROW_SCORE = [60, 50, 40, 30, 20, 10]
+
+# 难度配置：影响生命数、球速、砖块密度
+DIFFICULTIES = {
+    "easy":   {"label": "简单", "lives": 5, "speed": 0.8,  "density": 0.55},
+    "normal": {"label": "普通", "lives": 3, "speed": 1.0,  "density": 0.72},
+    "hard":   {"label": "困难", "lives": 2, "speed": 1.25, "density": 0.85},
+}
+
+# ===== 状态 =====
+state = {
+    "mode": "ready",            # ready | playing | paused | over | win
+    "score": 0,
+    "lives": 3,
+    "level": 1,
+    "difficulty": "normal",
+    "sound": True,
+    "paddle": {"x": W / 2 - PADDLE_W / 2},
+    "ball": {"x": W / 2, "y": PADDLE_Y - BALL_R, "vx": 0.0, "vy": 0.0},
+    "bricks": [],
+    "keys": {"left": False, "right": False},
+}
+
+score_el = document["score"]
+level_el = document["level"]
+lives_el = document["lives"]
+overlay = document["overlay"]
+ov_title = document["ovTitle"]
+ov_sub = document["ovSub"]
+start_btn = document["startBtn"]
+sound_btn = document["soundBtn"]
+diff_btns = {
+    "easy": document["diffEasy"],
+    "normal": document["diffNormal"],
+    "hard": document["diffHard"],
+}
+
+# ===== 音效（WebAudio，用户首次交互后可用） =====
+audio_ctx = None
+
+def beep(freq, dur, type_="square"):
+    global audio_ctx
+    if not state["sound"]:
+        return
+    try:
+        if audio_ctx is None:
+            AC = getattr(window, "AudioContext", None) or getattr(window, "webkitAudioContext", None)
+            if AC is not None:
+                audio_ctx = AC.new()
+        if audio_ctx is None:
+            return
+        osc = audio_ctx.createOscillator()
+        gain = audio_ctx.createGain()
+        osc.type = type_
+        osc.frequency.value = freq
+        gain.gain.setValueAtTime(0.08, audio_ctx.currentTime)
+        gain.gain.exponentialRampToValueAtTime(0.0001, audio_ctx.currentTime + dur)
+        osc.connect(gain)
+        gain.connect(audio_ctx.destination)
+        osc.start()
+        osc.stop(audio_ctx.currentTime + dur)
+    except Exception:
+        pass  # 音频不可用时静默
+
+# ===== 砖块布局 =====
+def build_bricks():
+    state["bricks"] = []
+    brick_w = (W - BRICK_SIDE * 2 - BRICK_GAP * (BRICK_COLS - 1)) / BRICK_COLS
+    base = DIFFICULTIES[state["difficulty"]]["density"]
+    alive_count = math.floor(BRICK_ROWS * BRICK_COLS * (base + random.random() * 0.18))
+    positions = list(range(BRICK_ROWS * BRICK_COLS))
+    random.shuffle(positions)
+    alive = set(positions[:alive_count])
+
+    for r in range(BRICK_ROWS):
+        for c in range(BRICK_COLS):
+            pos = r * BRICK_COLS + c
+            ci = random.randrange(len(ROW_COLORS))
+            state["bricks"].append({
+                "x": BRICK_SIDE + c * (brick_w + BRICK_GAP),
+                "y": BRICK_TOP + r * (BRICK_H + BRICK_GAP),
+                "w": brick_w,
+                "h": BRICK_H,
+                "color": ROW_COLORS[ci],
+                "score": ROW_SCORE[ci],
+                "alive": pos in alive,
+            })
+
+def reset_ball():
+    state["ball"]["x"] = state["paddle"]["x"] + PADDLE_W / 2
+    state["ball"]["y"] = PADDLE_Y - BALL_R
+    state["ball"]["vx"] = 0.0
+    state["ball"]["vy"] = 0.0
+    state["mode"] = "ready"
+
+def sync_ball_to_paddle():
+    if state["mode"] != "ready":
+        return
+    state["ball"]["x"] = state["paddle"]["x"] + PADDLE_W / 2
+    state["ball"]["y"] = PADDLE_Y - BALL_R
+
+def launch_ball():
+    if state["mode"] != "ready":
+        return
+    angle = -math.pi / 2 + (random.random() * 0.5 - 0.25)
+    speed = (5 + state["level"] * 0.6) * DIFFICULTIES[state["difficulty"]]["speed"]
+    state["ball"]["vx"] = math.cos(angle) * speed
+    state["ball"]["vy"] = math.sin(angle) * speed
+    state["mode"] = "playing"
+    hide_overlay()
+
+def new_level():
+    build_bricks()
+    reset_ball()
+
+def reset_game():
+    state["score"] = 0
+    state["lives"] = DIFFICULTIES[state["difficulty"]]["lives"]
+    state["level"] = 1
+    update_hud()
+    new_level()
+
+def update_hud():
+    score_el.text = str(state["score"])
+    level_el.text = str(state["level"])
+    lives_el.text = str(state["lives"])
+
+# ===== 碰撞与更新 =====
+def update_paddle():
+    speed = 9
+    if state["keys"]["left"]:
+        state["paddle"]["x"] -= speed
+    if state["keys"]["right"]:
+        state["paddle"]["x"] += speed
+    state["paddle"]["x"] = max(0, min(W - PADDLE_W, state["paddle"]["x"]))
+    sync_ball_to_paddle()
+
+def ball_vs_paddle():
+    b = state["ball"]
+    if b["vy"] < 0:
+        return
+    px = state["paddle"]["x"]
+    if (b["y"] + BALL_R >= PADDLE_Y and b["y"] - BALL_R <= PADDLE_Y + PADDLE_H
+            and b["x"] >= px - BALL_R and b["x"] <= px + PADDLE_W + BALL_R):
+        rel = (b["x"] - (px + PADDLE_W / 2)) / (PADDLE_W / 2)
+        angle = rel * (math.pi / 3)
+        speed = math.hypot(b["vx"], b["vy"])
+        b["vx"] = math.sin(angle) * speed
+        b["vy"] = -math.cos(angle) * speed
+        b["y"] = PADDLE_Y - BALL_R
+        beep(320, 0.08, "square")
+
+def ball_vs_bricks():
+    b = state["ball"]
+    for br in state["bricks"]:
+        if not br["alive"]:
+            continue
+        if (b["x"] + BALL_R > br["x"] and b["x"] - BALL_R < br["x"] + br["w"]
+                and b["y"] + BALL_R > br["y"] and b["y"] - BALL_R < br["y"] + br["h"]):
+            br["alive"] = False
+            state["score"] += br["score"]
+            update_hud()
+            beep(520 + br["score"] * 3, 0.07, "triangle")
+
+            overlap_x = min(b["x"] + BALL_R - br["x"], br["x"] + br["w"] - (b["x"] - BALL_R))
+            overlap_y = min(b["y"] + BALL_R - br["y"], br["y"] + br["h"] - (b["y"] - BALL_R))
+            if overlap_x < overlap_y:
+                b["vx"] = -b["vx"]
+            else:
+                b["vy"] = -b["vy"]
+
+            if all(not x["alive"] for x in state["bricks"]):
+                if state["level"] >= 3:
+                    state["mode"] = "win"
+                    show_overlay("恭喜通关！", "你击碎了全部砖块，得分 " + str(state["score"]))
+                else:
+                    state["level"] += 1
+                    update_hud()
+                    beep(700, 0.2, "triangle")
+                    new_level()
+            break
+
+def update():
+    update_paddle()
+    if state["mode"] != "playing":
+        return
+    b = state["ball"]
+    b["x"] += b["vx"]
+    b["y"] += b["vy"]
+
+    # 墙壁反弹
+    if b["x"] - BALL_R <= 0:
+        b["x"] = BALL_R
+        b["vx"] = -b["vx"]
+        beep(240, 0.05)
+    if b["x"] + BALL_R >= W:
+        b["x"] = W - BALL_R
+        b["vx"] = -b["vx"]
+        beep(240, 0.05)
+    if b["y"] - BALL_R <= 0:
+        b["y"] = BALL_R
+        b["vy"] = -b["vy"]
+        beep(240, 0.05)
+
+    ball_vs_paddle()
+    ball_vs_bricks()
+
+    # 漏接
+    if b["y"] - BALL_R > H:
+        state["lives"] -= 1
+        update_hud()
+        beep(140, 0.25, "sawtooth")
+        if state["lives"] <= 0:
+            state["mode"] = "over"
+            show_overlay("游戏结束", "最终得分 " + str(state["score"]) + "，再来一局？")
+        else:
+            reset_ball()
+
+# ===== 绘制 =====
+def draw():
+    ctx.clearRect(0, 0, W, H)
+
+    for br in state["bricks"]:
+        if not br["alive"]:
+            continue
+        ctx.fillStyle = br["color"]
+        ctx.beginPath()
+        ctx.roundRect(br["x"], br["y"], br["w"], br["h"], 5)
+        ctx.fill()
+
+    ctx.fillStyle = "#e8edf5"
+    ctx.beginPath()
+    ctx.roundRect(state["paddle"]["x"], PADDLE_Y, PADDLE_W, PADDLE_H, 7)
+    ctx.fill()
+
+    ctx.fillStyle = "#ffffff"
+    ctx.beginPath()
+    ctx.arc(state["ball"]["x"], state["ball"]["y"], BALL_R, 0, math.pi * 2)
+    ctx.fill()
+
+def loop(timestamp=None):
+    update()
+    draw()
+    timer.request_animation_frame(loop)
+
+# ===== 界面控制 =====
+def show_overlay(title, sub):
+    ov_title.text = title
+    ov_sub.html = sub
+    overlay.classList.remove("hidden")
+    start_btn.text = "再来一局"
+
+def hide_overlay():
+    overlay.classList.add("hidden")
+
+def on_start(event):
+    global audio_ctx
+    try:
+        if audio_ctx is None:
+            AC = getattr(window, "AudioContext", None) or getattr(window, "webkitAudioContext", None)
+            if AC is not None:
+                audio_ctx = AC.new()
+        if audio_ctx is not None and audio_ctx.state == "suspended":
+            audio_ctx.resume()
+    except Exception:
+        pass
+    if state["mode"] == "paused":
+        state["mode"] = "playing"
+        hide_overlay()
+        return
+    reset_game()
+    hide_overlay()
+
+def on_sound(event):
+    state["sound"] = not state["sound"]
+    sound_btn.text = "音效：开" if state["sound"] else "音效：关"
+
+def select_difficulty(name):
+    state["difficulty"] = name
+    for key, btn in diff_btns.items():
+        if key == name:
+            btn.classList.add("selected")
+        else:
+            btn.classList.remove("selected")
+
+def make_diff_handler(name):
+    def handler(event):
+        select_difficulty(name)
+    return handler
+
+# ===== 输入 =====
+def on_keydown(event):
+    if event.key == "ArrowLeft":
+        state["keys"]["left"] = True
+    if event.key == "ArrowRight":
+        state["keys"]["right"] = True
+    if event.key == " ":
+        event.preventDefault()
+        if state["mode"] == "ready":
+            launch_ball()
+    if event.key == "p" or event.key == "P":
+        toggle_pause()
+
+def on_keyup(event):
+    if event.key == "ArrowLeft":
+        state["keys"]["left"] = False
+    if event.key == "ArrowRight":
+        state["keys"]["right"] = False
+
+def move_paddle_to(client_x):
+    rect = canvas.getBoundingClientRect()
+    x = (client_x - rect.left) / rect.width * W
+    state["paddle"]["x"] = max(0, min(W - PADDLE_W, x - PADDLE_W / 2))
+    sync_ball_to_paddle()
+
+def on_mousemove(event):
+    move_paddle_to(event.clientX)
+
+def on_touchmove(event):
+    event.preventDefault()
+    move_paddle_to(event.touches[0].clientX)
+
+def on_touchstart(event):
+    move_paddle_to(event.touches[0].clientX)
+
+def toggle_pause():
+    if state["mode"] == "playing":
+        state["mode"] = "paused"
+        show_overlay("已暂停", "按 <kbd>P</kbd> 或点击继续按钮恢复游戏")
+        start_btn.text = "继续"
+    elif state["mode"] == "paused":
+        state["mode"] = "playing"
+        hide_overlay()
+
+start_btn.bind("click", on_start)
+sound_btn.bind("click", on_sound)
+for name in diff_btns:
+    diff_btns[name].bind("click", make_diff_handler(name))
+document.bind("keydown", on_keydown)
+document.bind("keyup", on_keyup)
+canvas.bind("mousemove", on_mousemove)
+canvas.bind("touchmove", on_touchmove)
+canvas.bind("touchstart", on_touchstart)
+
+# ===== 启动 =====
+update_hud()
+select_difficulty("normal")
+new_level()
+loop()
+  </script>
+  <script>
+    // 页面加载完成后启动 Brython，执行上面的 Python 代码
+    document.addEventListener("DOMContentLoaded", function () {
+      brython({ debug: 0 });
+    });
+  </script>
+</body>
+</html>
