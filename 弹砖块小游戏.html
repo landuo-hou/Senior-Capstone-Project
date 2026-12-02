@@ -105,7 +105,7 @@
     <canvas id="game" width="800" height="600" aria-label="弹砖块游戏画布"></canvas>
     <div class="overlay" id="overlay">
       <div class="title" id="ovTitle">弹砖块</div>
-      <div class="sub" id="ovSub">移动鼠标 / 触摸，或按 <kbd>←</kbd> <kbd>→</kbd> 控制挡板<br>按 <kbd>空格</kbd> 发球</div>
+      <div class="sub" id="ovSub">移动鼠标 / 触摸，或按 <kbd>←</kbd> <kbd>→</kbd> 控制挡板<br>点击鼠标左键发球</div>
       <div class="diff-row">
         <span class="diff-label">难度</span>
         <button id="diffEasy" class="diff">简单</button>
@@ -443,10 +443,6 @@ def on_keydown(event):
         state["keys"]["left"] = True
     if event.key == "ArrowRight":
         state["keys"]["right"] = True
-    if event.key == " ":
-        event.preventDefault()
-        if state["mode"] == "ready":
-            launch_ball()
     if event.key == "p" or event.key == "P":
         toggle_pause()
 
@@ -464,6 +460,10 @@ def move_paddle_to(client_x):
 
 def on_mousemove(event):
     move_paddle_to(event.clientX)
+
+def on_mouseclick(event):
+    if event.button == 0 and state["mode"] == "ready":
+        launch_ball()
 
 def on_touchmove(event):
     event.preventDefault()
@@ -488,6 +488,7 @@ for name in diff_btns:
 document.bind("keydown", on_keydown)
 document.bind("keyup", on_keyup)
 canvas.bind("mousemove", on_mousemove)
+canvas.bind("click", on_mouseclick)
 canvas.bind("touchmove", on_touchmove)
 canvas.bind("touchstart", on_touchstart)
 
